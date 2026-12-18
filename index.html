@@ -416,7 +416,7 @@ footer a:hover{text-decoration:underline}
 </main>
 
 <footer>
-  <span>Données issues de <a href="https://our.sqorz.com/orgs" target="_blank" rel="noopener noreferrer">Sqorz</a></span>
+  <span>Données issues de <a href="https://our.sqorz.com/orgs" target="_blank" rel="noopener noreferrer">Sqorz</a> (France, Mondiaux), <a href="https://www.jstiming.nl" target="_blank" rel="noopener noreferrer">JSTiming</a> (Europe UEC) et <a href="https://www.uci.org" target="_blank" rel="noopener noreferrer">UCI</a> (Coupe du monde)</span>
   <span class="footer-sep">·</span>
   <span>© <span id="footerYear"></span></span>
   <span class="footer-sep">·</span>
@@ -456,6 +456,12 @@ footer a:hover{text-decoration:underline}
     'https://pub-7af06f138c97425f8062b881846803cb.r2.dev/uci-worldcup-index.json',
     'https://github.com/LudSoc/bmx-race-stats/releases/latest/download/uci-worldcup-index.json',
     'https://raw.githubusercontent.com/LudSoc/bmx-race-stats/main/uci-worldcup-index.json',
+  ];
+  // Index Lona Racing (courses de clubs, lona-racing.fr) : mêmes sources, optionnel.
+  const LONA_INDEX_SOURCES = [
+    // En local (localhost) : fichier du dossier d'abord, pratique avant la publication sur R2.
+    ...(/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) ? ['./lona-index.json'] : []),
+    'https://pub-7af06f138c97425f8062b881846803cb.r2.dev/lona-index.json',
   ];
   const STATS_BASE = window.location.protocol === 'file:'
     ? '../sqorz_stats/index.html'
@@ -655,6 +661,9 @@ footer a:hover{text-decoration:underline}
   let uecIndex = null;   // index UEC (optionnel) — compté dans les stats des pilotes du club
   let uciIndex = null;   // index UCI Mondiaux (optionnel) — idem
   let wcIndex = null;    // index Coupe du monde UCI (optionnel) — idem
+  let lonaIndex = null;  // index Lona Racing (optionnel) — traité comme l'index FR (clubs réels)
+  // Événements « FR » = Sqorz + Lona : les deux portent des clubs réels (groupName).
+  const frEvents = () => (pilotsIndex ? pilotsIndex.events || [] : []).concat(lonaIndex ? lonaIndex.events || [] : []);
   let clubsMap    = null;
   let selectedClubKey = null;
   let yearFilter     = new Set(); // vide = toutes les années
@@ -698,6 +707,8 @@ footer a:hover{text-decoration:underline}
   const UCI_INDEX_META_URL = 'https://ludsoc.github.io/bmx-race-stats/uci-index.meta.json';
   const WC_INDEX_CACHE_KEY = 'https://bmx-race.local/cache/uci-worldcup-index.json';
   const WC_INDEX_META_URL = 'https://ludsoc.github.io/bmx-race-stats/uci-worldcup-index.meta.json';
+  const LONA_INDEX_CACHE_KEY = 'https://bmx-race.local/cache/lona-index.json';
+  const LONA_INDEX_META_URL = 'https://ludsoc.github.io/bmx-race-stats/lona-index.meta.json';
 
   function pilotsCfg() {
     return {
@@ -724,6 +735,14 @@ footer a:hover{text-decoration:underline}
       onStatus: indexStatus, onProgress: setProgress,
     };
   }
+  function lonaCfg() {
+    return {
+      metaUrl: LONA_INDEX_META_URL, cacheKey: LONA_INDEX_CACHE_KEY, sources: LONA_INDEX_SOURCES,
+      tag: '[club:lona]', label: 'Index Lona Racing', estimatedSize: 1_000_000,
+      expandOpts: { details: 'chrono', series: false },
+      onStatus: indexStatus, onProgress: setProgress,
+    };
+  }
   function wcCfg() {
     return {
       metaUrl: WC_INDEX_META_URL, cacheKey: WC_INDEX_CACHE_KEY, sources: WC_INDEX_SOURCES,
@@ -743,6 +762,7 @@ footer a:hover{text-decoration:underline}
       { tag: 'UEC', iso: uecIndex && uecIndex.generated },
       { tag: 'UCI', iso: uciIndex && uciIndex.generated },
       { tag: 'WC', iso: wcIndex && wcIndex.generated },
+      { tag: 'LONA', iso: lonaIndex && lonaIndex.generated },
     ]);
   }
 
@@ -762,6 +782,7 @@ footer a:hover{text-decoration:underline}
       loadUecInBackground();
       loadUciInBackground();
       loadWcInBackground();
+      loadLonaInBackground();
     } catch (e) {
       setProgress(0, 0);
       setStatus('Impossible de charger les données : ' + humanError(e), true);
@@ -780,6 +801,13 @@ footer a:hover{text-decoration:underline}
   async function loadUciInBackground() {
     try { uciIndex = await loadIndexCached({ ...uciCfg(), quiet: true }); }
     catch (e) { console.warn('[club] uci-index indisponible :', e && e.message); uciIndex = null; }
+    showDataDates();
+    if (selectedClubKey) renderResults();
+  }
+  async function loadLonaInBackground() {
+    try { lonaIndex = await loadIndexCached({ ...lonaCfg(), quiet: true }); }
+    catch (e) { console.warn('[club] lona-index indisponible :', e && e.message); lonaIndex = null; }
+    if (lonaIndex) clubsMap = buildClubsMap({ events: frEvents() }); // clubs présents seulement chez Lona
     showDataDates();
     if (selectedClubKey) renderResults();
   }
@@ -951,7 +979,7 @@ footer a:hover{text-decoration:underline}
     if (!pilotsIndex || !selectedClubKey) { console.log('index not loaded or no club selected'); return; }
     const target = norm(firstName + ' ' + lastName);
     const allRows = [], clubRows = [];
-    for (const ev of (pilotsIndex.events || [])) {
+    for (const ev of frEvents()) {
       const year = (ev.event.eventDate || '').slice(0, 4);
       for (const cls of (ev.classes || [])) {
         for (const c of (cls.competitors || [])) {
@@ -988,7 +1016,7 @@ footer a:hover{text-decoration:underline}
     console.log('yearFilter:', [...yearFilter], '| catFilter:', catFilter || '(aucun)');
     const seenMap = new Map();
     let skippedYear = 0, skippedCat = 0, skippedClub = 0;
-    for (const ev of (pilotsIndex.events || [])) {
+    for (const ev of frEvents()) {
       const year2 = (ev.event.eventDate || '').slice(0, 4);
       if (yearFilter.size > 0 && !yearFilter.has(year2)) continue;
       for (const cls of (ev.classes || [])) {
@@ -1023,7 +1051,7 @@ footer a:hover{text-decoration:underline}
     // Passe 0 : l'identité du club est définie par ses pilotes vus en FR (groupName = club).
     // Les index UEC/UCI/WC n'ont pas de groupement club (code pays) : on y matche par nom.
     const clubPilotKeys = new Set();
-    for (const ev of (pilotsIndex.events || [])) {
+    for (const ev of frEvents()) {
       if (yearsActive && !yearFilter.has((ev.event.eventDate || '').slice(0, 4))) continue;
       for (const cls of (ev.classes || [])) {
         if (!ignoreCatFilter && catFilter) {
@@ -1041,7 +1069,7 @@ footer a:hover{text-decoration:underline}
     }
 
     const allSrcs = [
-      [pilotsIndex, 'club'],       // FR : on garde aussi le groupName en filtre de garantie
+      [{ events: frEvents() }, 'club'], // FR (Sqorz + Lona) : on garde aussi le groupName en filtre de garantie
       [uecIndex, 'name'],          // UEC : match par nom uniquement
       [uciIndex, 'name'],          // UCI Mondiaux : idem
       [wcIndex, 'name'],           // Coupe du monde : idem
@@ -1571,7 +1599,7 @@ footer a:hover{text-decoration:underline}
     };
 
     // Passes FR : les clubs sont identifiés par leur groupName.
-    for (const ev of (pilotsIndex.events || [])) {
+    for (const ev of frEvents()) {
       const evYear = (ev.event.eventDate || '').slice(0, 4);
       if (year && evYear !== year) continue;
       for (const cls of (ev.classes || [])) {
@@ -1587,7 +1615,7 @@ footer a:hover{text-decoration:underline}
     // Passes UEC/UCI/WC : les pilotes du club y sont retrouvés par nom (pas de
     // groupement club) et leurs résultats sont attribués à leur club.
     const pilotClub = new Map();
-    for (const ev of (pilotsIndex.events || [])) {
+    for (const ev of frEvents()) {
       for (const cls of (ev.classes || [])) {
         for (const c of (cls.competitors || [])) {
           const k = norm((c.firstName || '') + ' ' + (c.lastName || ''));
@@ -1649,7 +1677,7 @@ footer a:hover{text-decoration:underline}
     const rankingSection = document.getElementById('rankingSection');
 
     const allYears = [...new Set(
-      (pilotsIndex.events || []).map(ev => (ev.event.eventDate || '').slice(0, 4)).filter(Boolean)
+      frEvents().map(ev => (ev.event.eventDate || '').slice(0, 4)).filter(Boolean)
     )].sort().reverse();
 
     const yearPillsHtml = allYears.map(y =>
